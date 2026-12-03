@@ -16,11 +16,11 @@ import time
 from pathlib import Path
 from typing import Dict, Iterator, List, Tuple
 
-from . import config, convert
+from . import config, convert, parts
 from .config import NotEnoughSpace, ensure_space, human
 from .sources import Source
 
-INDEX_RATIO = 16.0             # index bytes per markdown byte (measured 3 Dec 2026 on 66 MB of guides: 1.07 GB)
+INDEX_RATIO = parts.INDEX_RATIO   # index bytes per markdown byte (measured, see parts.py)
 CHUNK_SIZE = int(os.getenv("LIBRARY_CHUNK_SIZE", "512"))      # tokens per chunk
 CHUNK_OVERLAP = int(os.getenv("LIBRARY_CHUNK_OVERLAP", "64"))
 MAX_FILE_BYTES = 2_000_000     # don't embed single files bigger than this (raw stays readable)
@@ -67,14 +67,19 @@ def vector_store():
 
 
 def library_files(sources: List[Source]) -> Iterator[Tuple[str, Path]]:
+    """(source name, its markdown folder), in whichever storage part it lives."""
     yield "start-here", config.MD_DIR / "start-here"
     for s in sources:
         if s.index and s.converter and convert.is_converted(s):
-            yield s.name, config.MD_DIR / s.name
+            try:
+                yield s.name, parts.md_dir(s)
+            except parts.PartMissing as e:
+                print(f"Skipping {s.title}: {e}")
 
 
-def _rel(p: Path) -> str:
-    return p.relative_to(config.MD_DIR).as_posix()
+def _rel(name: str, folder: Path, f: Path) -> str:
+    """Page id stored in the index: "<source>/<path inside it>", the same in either part."""
+    return f"{name}/{f.relative_to(folder).as_posix()}"
 
 
 def run(sources: List[Source], batch_files: int = 50) -> int:
@@ -93,7 +98,7 @@ def run(sources: List[Source], batch_files: int = 50) -> int:
     con.commit()
 
     known = {r[0]: (r[1], r[2]) for r in con.execute("SELECT path, size, mtime FROM files WHERE status='done'")}
-    todo: List[Tuple[str, Path]] = []
+    todo: List[Tuple[str, Path, str]] = []
     skipped = []
     for name, folder in library_files(sources):
         for f in sorted(folder.rglob("*.md")):
@@ -101,9 +106,10 @@ def run(sources: List[Source], batch_files: int = 50) -> int:
             if st.st_size > MAX_FILE_BYTES:
                 skipped.append(f)
                 continue
-            if known.get(_rel(f)) == (st.st_size, st.st_mtime):
+            rel = _rel(name, folder, f)
+            if known.get(rel) == (st.st_size, st.st_mtime):
                 continue
-            todo.append((name, f))
+            todo.append((name, f, rel))
     not_converted = [s.name for s in sources if s.index and s.converter and not convert.is_converted(s)]
     if not_converted:
         print(f"Not converted yet (run `python -m library convert` first): {', '.join(not_converted)}")
@@ -113,11 +119,11 @@ def run(sources: List[Source], batch_files: int = 50) -> int:
         print("Index is up to date.")
         return 0
 
-    total_bytes = sum(f.stat().st_size for _, f in todo)
+    total_bytes = sum(f.stat().st_size for _, f, _ in todo)
     print(f"{len(todo)} file(s) to index, {human(total_bytes)} of text "
           f"-> about {human(total_bytes * INDEX_RATIO)} of index.")
     try:
-        ensure_space(config.DB_DIR, int(total_bytes * INDEX_RATIO), "the vector index")
+        parts.ensure_room(1, config.DB_DIR, int(total_bytes * INDEX_RATIO), "the vector index")
     except NotEnoughSpace as e:
         print(f"REFUSED: {e}")
         return 1
@@ -129,15 +135,14 @@ def run(sources: List[Source], batch_files: int = 50) -> int:
 
     for start in range(0, len(todo), batch_files):
         batch = todo[start:start + batch_files]
-        batch_bytes = sum(f.stat().st_size for _, f in batch)
+        batch_bytes = sum(f.stat().st_size for _, f, _ in batch)
         try:
             ensure_space(config.DB_DIR, int(batch_bytes * INDEX_RATIO), "the next index batch")
         except NotEnoughSpace as e:
             print(f"STOPPED: {e}\nProgress so far is saved; run again after freeing space.")
             return 1
         docs, rows = [], []
-        for name, f in batch:
-            rel = _rel(f)
+        for name, f, rel in batch:
             meta, body = convert.parse_header(f.read_text("utf-8", "replace"))
             if rel in known:                      # changed since last time: replace it
                 collection.delete(where={"lib_path": rel})

@@ -3,4 +3,14 @@ __pycache__/
 *.pyc
 .env
 chroma_db/
+
+# Offline library data: tens to hundreds of GB. Never commit it (GitHub refuses
+# files over 100 MB). Point LIBRARY_DIR / LIBRARY_DIR_2 outside the repo, or keep
+# the defaults, which are ignored here.
 library_data/
+library_data_2/
+partial/
+*.zim
+*.zim.part
+*.part
+chroma*/

@@ -10,7 +10,8 @@ import re
 from pathlib import Path
 from typing import List, Tuple
 
-from . import config, convert
+from . import convert, parts
+from .sources import by_name
 
 CVE_ID = re.compile(r"\bCVE-(\d{4})-(\d{4,7})\b", re.IGNORECASE)
 MAX_IDS = 5
@@ -25,10 +26,25 @@ def cve_pages(question: str) -> List[Tuple[str, dict, str]]:
         if cve in seen:
             continue
         seen.add(cve)
-        path: Path = config.MD_DIR / "cve-list" / year / f"{cve}.md"
+        try:
+            folder = parts.md_dir(by_name("cve-list"))
+        except parts.PartMissing:
+            return out
+        path: Path = folder / year / f"{cve}.md"
         if path.is_file():
             meta, body = convert.parse_header(path.read_text("utf-8", "replace"))
-            out.append((path.relative_to(config.MD_DIR).as_posix(), meta, body))
+            out.append((f"cve-list/{year}/{cve}.md", meta, body))
         if len(seen) >= MAX_IDS:
             break
     return out
+
+
+def page_path(lib_path: str) -> str:
+    """Full path on disk of an indexed page ("hacktricks/linux/x.md"), in whichever part holds it."""
+    from . import config
+    name, _, rest = lib_path.partition("/")
+    try:
+        folder = config.MD_DIR / name if name == "start-here" else parts.md_dir(by_name(name))
+    except (KeyError, parts.PartMissing):
+        return lib_path
+    return str(folder / rest)

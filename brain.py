@@ -62,7 +62,12 @@ def ingest() -> int:
 def _label(node) -> str:
     md = node.metadata
     if "lib_path" in md:  # a page from the offline library
-        return f"{md.get('title', '')} [{md.get('source_title', '')}] library_data/md/{md['lib_path']}"
+        try:
+            from library.lookup import page_path
+            where = page_path(md["lib_path"])
+        except ImportError:
+            where = md["lib_path"]
+        return f"{md.get('title', '')} [{md.get('source_title', '')}] {where}"
     return md.get("file_name", "unknown")
 
 

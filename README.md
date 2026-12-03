@@ -73,6 +73,7 @@ download  ->  library_data/raw/     (untouched files, readable in any editor)
 convert   ->  library_data/md/      (markdown, a header on every page: source, licence, date)
 index     ->  chroma_db/  collection "library"   (your notes stay in "second_brain")
 Kiwix ZIMs -> library_data/zim/     (Wikipedia, Stack Exchange: searched in place, see below)
+(Part 2, if you set one up, has the same raw/, md/ and zim/ folders.)
 ```
 
 ### What's in it
@@ -123,10 +124,45 @@ that CVE's page directly instead, which is more exact anyway. The RFCs are
 about half of the core index; leave them out with `--only guides exploits
 tldr man-pages python-docs networks-systems-approach archwiki` if space is tight.
 
-On top of that the scripts always leave 15 GB free (change with
-`LIBRARY_RESERVE_GB` in `.env`). A 16 GB Mac usually has a 256 or 512 GB disk:
-check with `python -m library plan` first, and ask your friend before using
-100+ GB for Wikipedia.
+On top of that the scripts always leave 15 GB free on each disk (change with
+`LIBRARY_RESERVE_GB` in `.env`). Check with `python -m library plan` first, and
+ask your friend before using 100+ GB on the Mac.
+
+### Two storage parts
+
+The ~180 GB is split into two parts so it can live on two disks (for example
+the Mac's own disk and an external drive):
+
+| Part | Holds | Size | Setting |
+|---|---|---|---|
+| **Part 1** | every core source, the indexed Stack Exchange sites, the smaller search-only Stack Exchange archives, all markdown, and the whole search index | **~65 GB** (limit 120 GB) | `LIBRARY_DIR` (default `library_data/`), `LIBRARY_PART1_GB=120` |
+| **Part 2** | whatever doesn't fit under part 1's limit: in practice the Wikipedia archive | **~115 GB** | `LIBRARY_DIR_2` (empty = no part 2), `LIBRARY_PART2_GB=0` (0 = no limit) |
+
+Sources are placed in priority order (what the brain needs most first) and go
+to part 1 while they still fit under its limit. A single Kiwix file can't be
+split, and Wikipedia alone is ~115 GB, so it goes to part 2. Each download
+checks both the part's limit and the disk's free space before it starts.
+
+To use a second disk, set in `.env`:
+
+```bash
+LIBRARY_DIR_2=/Volumes/External/library_data     # whatever your drive is called
+```
+
+Everything works with only part 1 plugged in: the brain, the index and the
+CVE lookups all live there. If part 2 is missing, its downloads are skipped
+with a message, and `/zim` just serves the archives it can see. A source that's
+already downloaded stays in the part it's in, even if you change the settings.
+
+### Keep the data out of GitHub
+
+The repo holds only the scripts. The downloads, markdown and `chroma_db` index
+are far too big for git (GitHub refuses any file over 100 MB, and the
+Wikipedia archive is one 115 GB file), so `.gitignore` excludes
+`library_data/`, `library_data_2/`, `chroma_db/`, `*.zim` and half-finished
+downloads. As a second guard, `download`, `convert` and `index` refuse to
+write into a folder inside the repo that git isn't ignoring. You never need a
+paid GitHub plan for this.
 
 ### Run order
 
@@ -175,7 +211,7 @@ python brain.py --notes "what did I write about nmap?"                     # you
 ```
 
 The API does the same: `POST /chat {"question": "...", "scope": "library"}`.
-Every answer lists its sources with the page path in `library_data/md/`, so
+Every answer lists its sources with the full path of the page on disk, so
 you can open the full page.
 
 Start with the reading paths in `library/start_here/` (networking, Linux, web,
@@ -201,7 +237,7 @@ so they stay search-only. You can also open any of the ZIMs with the Kiwix app.
 
 ### If the internet really is gone
 
-Everything you need to read is in `library_data/raw/` and `library_data/md/`
+Everything you need to read is in the `raw/` and `md/` folders of each part
 as plain files, even if Ollama or the index breaks. SecLists wordlists are in
 `library_data/raw/seclists/`. The model only knows what's in the library, and a
 14B model can still get details wrong, so check commands against the source

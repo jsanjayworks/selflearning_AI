@@ -29,28 +29,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
-from . import config, download
+from . import config, download, parts
 from .config import GB, NotEnoughSpace, ensure_space, human
 from .sources import Source
 
 # (relative output path, title, markdown body, original path)
 Page = Tuple[str, str, str, str]
 
-# Rough "markdown size / raw size" per converter, only for disk planning
-# before a source has been converted.
-TEXT_RATIO = {
-    "markdown": 1.0, "gtfobins": 1.2, "lolbas": 1.0, "attack": 0.5, "cwe": 0.8, "capec": 0.8,
-    "kev": 1.5, "exploitdb": 1.0, "cve": 0.3, "manpages": 1.2, "rfc": 1.0, "plaintext": 1.0,
-    "rst": 1.0, "zim": 1.5,
-}
-
 MAX_CODE = 60_000          # characters of exploit code kept per page
 
 
 def est_text_gb(src: Source) -> float:
     if is_converted(src):
-        return config.dir_size(config.MD_DIR / src.name) / GB
-    return src.est_gb * TEXT_RATIO.get(src.converter or "", 1.0)
+        try:
+            return config.dir_size(parts.md_dir(src)) / GB
+        except parts.PartMissing:
+            pass
+    return parts.text_gb(src)
 
 
 def marker(src_name: str) -> Path:
@@ -583,11 +578,13 @@ def convert(src: Source, force: bool = False) -> str:
     if is_converted(src) and not force:
         return "already converted"
     raw = download.dest_for(src)
-    ensure_space(config.MD_DIR, int(est_text_gb(src) * GB), f"converting {src.title}")
+    part = parts.part_of(src)
+    final = parts.md_dir(src)
+    parts.ensure_room(part, final.parent, int(est_text_gb(src) * GB), f"converting {src.title}")
     retrieved = download.read_marker(src).get("downloaded") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     # Build into a temporary folder and swap it in at the end, so an interrupted
     # run never leaves a half-converted source looking finished.
-    tmp = config.MD_DIR / f".{src.name}.partial"
+    tmp = final.parent / f".{src.name}.partial"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
@@ -604,8 +601,7 @@ def convert(src: Source, force: bool = False) -> str:
         count += 1
         if count % 5000 == 0:
             print(f"    {count} pages ...", flush=True)
-            ensure_space(config.MD_DIR, 0, f"converting {src.title}")
-    final = config.MD_DIR / src.name
+            ensure_space(final.parent, 0, f"converting {src.title}")
     if final.exists():
         shutil.rmtree(final)
     tmp.rename(final)
@@ -630,7 +626,7 @@ def run(sources: List[Source], force: bool = False) -> int:
         print(f"[{src.group}] {src.title} ...", flush=True)
         try:
             print(f"    {convert(src, force)}")
-        except NotEnoughSpace as e:
+        except (NotEnoughSpace, parts.PartMissing) as e:
             failed += 1
             print(f"    SKIPPED: {e}")
         except Exception as e:  # keep going with the other sources

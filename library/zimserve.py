@@ -21,13 +21,16 @@ from pathlib import Path
 from typing import Dict, List
 from urllib.parse import quote
 
-from . import config
+from . import parts
 
 
 def books() -> Dict[str, Path]:
     """Map book name (file name without date) -> path of the newest .zim."""
     out: Dict[str, Path] = {}
-    for f in sorted(config.ZIM_DIR.rglob("*.zim")):
+    zims = []
+    for part in parts.available_parts():          # part 2 may be unplugged: serve what's here
+        zims += sorted((parts.part_dir(part) / "zim").rglob("*.zim"))
+    for f in zims:
         name = f.stem.rsplit("_", 1)[0] if f.stem[-7:-3].isdigit() else f.stem
         out[name] = f
     return out

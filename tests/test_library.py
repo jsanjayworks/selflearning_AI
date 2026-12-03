@@ -28,7 +28,7 @@ os.environ["LIBRARY_RESERVE_GB"] = "0"
 os.environ.setdefault("LIBRARY_FAKE_EMBED", "1")
 
 from library import config, convert, download, index  # noqa: E402
-from library.sources import Source  # noqa: E402
+from library.sources import Source, by_name  # noqa: E402
 
 
 class _RangeHandler(http.server.SimpleHTTPRequestHandler):
@@ -322,6 +322,55 @@ class IndexTests(unittest.TestCase):
 
 def tearDownModule():
     shutil.rmtree(TMP, ignore_errors=True)
+
+
+class PartsTests(unittest.TestCase):
+    """The two storage parts: part 1 capped (120 GB default), part 2 the rest."""
+
+    def test_split_puts_core_in_part1_and_wikipedia_in_part2(self):
+        from library import parts
+        from library.sources import SOURCES
+        placement = parts.plan()
+        part1 = sum(parts.footprint_gb(s) for s in SOURCES if placement[s.name] == 1)
+        self.assertLessEqual(part1, 120)
+        self.assertEqual(placement["wikipedia"], 2)
+        for s in SOURCES:
+            if s.group != "optional":
+                self.assertEqual(placement[s.name], 1, s.name)
+        self.assertEqual(placement["se-security"], 1)
+
+    def test_part2_missing_is_skipped_not_crashed(self):
+        from library import parts
+        wiki = by_name("wikipedia")
+        with mock.patch.object(parts, "PART2_DIR", None):
+            with self.assertRaises(parts.PartMissing):
+                parts.raw_dir(wiki)
+            self.assertEqual(parts.available_parts(), [1])
+            with self.assertRaises(parts.PartMissing):
+                download.download(wiki)
+
+    def test_part2_folder_and_cap(self):
+        from library import parts
+        p2 = TMP / "part2"
+        with mock.patch.object(parts, "PART2_DIR", p2):
+            self.assertEqual(parts.raw_dir(by_name("wikipedia")), p2 / "zim" / "wikipedia")
+            self.assertEqual(parts.md_dir(by_name("hacktricks")), config.LIBRARY_DIR / "md" / "hacktricks")
+            with mock.patch.dict(parts.CAP_GB, {2: 1}):
+                with self.assertRaises(config.NotEnoughSpace):
+                    parts.ensure_room(2, p2, 2 * config.GB, "a test download")
+
+    def test_data_inside_repo_must_be_gitignored(self):
+        from library import parts
+        if not (config.REPO_ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+        with mock.patch.object(parts, "PART1_DIR", config.REPO_ROOT / "library_data"), \
+                mock.patch.object(config, "DB_DIR", config.REPO_ROOT / "chroma_db"), \
+                mock.patch.object(parts, "PART2_DIR", None):
+            parts.check_not_tracked()                       # ignored by .gitignore: fine
+        with mock.patch.object(parts, "PART1_DIR", config.REPO_ROOT / "library"), \
+                mock.patch.object(parts, "PART2_DIR", None):
+            with self.assertRaises(SystemExit):
+                parts.check_not_tracked()                   # tracked code folder: refused
 
 
 if __name__ == "__main__":

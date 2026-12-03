@@ -20,32 +20,50 @@ from .sources import GROUPS, select
 
 # Rough ratios measured on samples (see README): markdown text vs raw download,
 # and ChromaDB index size vs markdown text.
-from .index import INDEX_RATIO   # measured, see index.py
+from .parts import INDEX_RATIO   # measured, see parts.py
+from .convert import est_text_gb
 
 
 def cmd_plan(args) -> int:
-    from . import download
+    from . import download, parts
     sources = select(args.only, args.optional)
-    total_raw = total_index = 0.0
-    print(f"{'source':26} {'group':12} {'raw GB':>7} {'index?':>7}  licence")
+    placement = parts.plan()
+    print(f"{'source':26} {'group':12} {'part':>4} {'raw GB':>7} {'index?':>7}  licence")
     for s in sources:
         idx = ("yes" if s.index and s.converter else "by ID" if s.options.get("lookup")
                else "serve" if s.kind == "kiwix" else "no")
         state = " (downloaded)" if download.is_done(s) else ""
-        print(f"{s.name:26} {s.group:12} {s.est_gb:7.2f} {idx:>7}  {s.licence}{state}")
-        total_raw += s.est_gb
-    from .convert import est_text_gb
-    total_text = sum(est_text_gb(s) for s in sources if s.converter)
-    total_index = sum(est_text_gb(s) for s in sources if s.index and s.converter) * INDEX_RATIO
-    need = total_raw + total_text + total_index
-    free = config.free_bytes(config.LIBRARY_DIR) / GB
-    print(f"\nRaw downloads   ~{total_raw:6.1f} GB")
-    print(f"Markdown copy   ~{total_text:6.1f} GB")
-    print(f"Vector index    ~{total_index:6.1f} GB")
-    print(f"Total needed    ~{need:6.1f} GB  (+{config.RESERVE_GB:.0f} GB kept free)")
-    print(f"Free right now   {free:6.1f} GB on the disk holding {config.LIBRARY_DIR}")
-    if need + config.RESERVE_GB > free:
-        print("\nThat doesn't fit. Start with the core (no --optional), or use --only.")
+        print(f"{s.name:26} {s.group:12} {placement[s.name]:>4} {s.est_gb:7.2f} {idx:>7}  {s.licence}{state}")
+
+    fits = True
+    for part in (1, 2):
+        mine = [s for s in sources if placement[s.name] == part]
+        if not mine:
+            continue
+        raw = sum(s.est_gb for s in mine)
+        text = sum(est_text_gb(s) for s in mine if s.converter)
+        index = sum(est_text_gb(s) for s in mine if s.index and s.converter) * INDEX_RATIO
+        need = raw + text + index
+        cap = parts.CAP_GB[part]
+        print(f"\nPart {part}  (limit {f'{cap:.0f} GB' if cap else 'none'})")
+        print(f"  Raw downloads   ~{raw:6.1f} GB")
+        print(f"  Markdown copy   ~{text:6.1f} GB")
+        if part == 1:
+            print(f"  Vector index    ~{index:6.1f} GB  (chroma_db, always with part 1)")
+        print(f"  Total           ~{need:6.1f} GB")
+        try:
+            where = parts.part_dir(part)
+        except parts.PartMissing:
+            print("  Not set up: set LIBRARY_DIR_2 to a folder on the second disk, or these are skipped.")
+            fits = False
+            continue
+        free = config.free_bytes(where) / GB
+        print(f"  Folder          {where}  ({free:.1f} GB free, {config.RESERVE_GB:.0f} GB kept free)")
+        if need + config.RESERVE_GB > free:
+            print("  That doesn't fit on this disk.")
+            fits = False
+    if not fits:
+        print("\nStart with the core (no --optional), use --only, or set up part 2.")
         return 1
     return 0
 
@@ -68,14 +86,20 @@ def cmd_index(args) -> int:
 def cmd_status(args) -> int:
     from . import download, convert, index
     done_index = index.indexed_counts()
-    print(f"Library folder: {config.LIBRARY_DIR}  (free disk {human(config.free_bytes(config.LIBRARY_DIR))})")
-    print(f"{'source':26} {'download':>10} {'markdown':>10} {'indexed files':>14}")
+    from . import parts
+    for p in (1, 2):
+        try:
+            d = parts.part_dir(p)
+            print(f"Part {p}: {d}  (free disk {human(config.free_bytes(d))})")
+        except parts.PartMissing as e:
+            print(f"Part {p}: not available ({e})")
+    print(f"{'source':26} {'part':>4} {'download':>10} {'markdown':>10} {'indexed files':>14}")
     for s in select(None, optional=True):
         d = human(download.read_marker(s).get("bytes", 0)) if download.is_done(s) else "-"
-        c = human(config.dir_size(config.MD_DIR / s.name)) if convert.is_converted(s) else "-"
+        c = human(convert.est_text_gb(s) * GB) if convert.is_converted(s) else "-"
         i = (str(done_index.get(s.name, 0)) if s.index and s.converter
              else "by ID" if s.options.get("lookup") else "n/a")
-        print(f"{s.name:26} {d:>10} {c:>10} {i:>14}")
+        print(f"{s.name:26} {parts.part_of(s):>4} {d:>10} {c:>10} {i:>14}")
     return 0
 
 
@@ -104,6 +128,9 @@ def main(argv=None) -> int:
         if name == "index":
             sp.add_argument("--batch", type=int, default=50, help="files per batch (default 50)")
     args = p.parse_args(argv)
+    if args.cmd in ("download", "convert", "index"):
+        from .parts import check_not_tracked
+        check_not_tracked()
     return args.fn(args)
 
 

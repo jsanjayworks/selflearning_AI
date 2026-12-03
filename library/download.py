@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from . import config
+from . import config, parts
 from .config import GB, NotEnoughSpace, ensure_space, human
 from .sources import Source
 
@@ -34,7 +34,8 @@ CHUNK = 1024 * 1024
 
 # ----------------------------------------------------------------- helpers
 def dest_for(src: Source) -> Path:
-    return (config.ZIM_DIR if src.kind == "kiwix" else config.RAW_DIR) / src.name
+    """Where the source's raw files live: raw/ or zim/ in its storage part."""
+    return parts.raw_dir(src)
 
 
 def marker_for(src: Source) -> Path:
@@ -223,7 +224,7 @@ def get_http(src: Source, url: Optional[str] = None, size: Optional[int] = None)
     url = url or src.url
     dest = dest_for(src)
     fname = url.rstrip("/").split("/")[-1].split("?")[0]
-    downloads = config.STATE_DIR / "partial" / src.name
+    downloads = parts.partial_dir(src)
     file = http_download(url, downloads / fname, size)
     dest.mkdir(parents=True, exist_ok=True)
     if zipfile.is_zipfile(file) or (fname.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz"))
@@ -289,7 +290,7 @@ def get_kiwix(src: Source) -> dict:
     size = remote_size(url)
     print(f"    {fname} ({human(size) if size else 'size unknown'})")
     dest = dest_for(src)
-    file = http_download(url, config.STATE_DIR / "partial" / src.name / fname, size)
+    file = http_download(url, parts.partial_dir(src) / fname, size)
     # Kiwix publishes a .sha256 next to each file; check it when we can reach it.
     try:
         expected = fetch_text(url + ".sha256").split()[0].lower()
@@ -310,6 +311,11 @@ def get_kiwix(src: Source) -> dict:
 def download(src: Source, update: bool = False) -> str:
     if is_done(src) and not (update and src.kind == "git"):
         return "already downloaded"
+    part = parts.part_of(src)
+    dest = dest_for(src)                     # raises PartMissing if part 2 isn't there
+    have = config.dir_size(dest)
+    parts.ensure_room(part, dest.parent, max(int(src.est_gb * GB) - have, 0),
+                      f"{src.title} (part {part})")
     kind = src.kind
     if kind == "git":
         info = get_git(src, update)
@@ -336,13 +342,14 @@ def run(sources: List[Source], update: bool = False) -> int:
         print(f"[{src.group}] {src.title} ...", flush=True)
         try:
             print(f"    {download(src, update)}")
-        except NotEnoughSpace as e:
+        except (NotEnoughSpace, parts.PartMissing) as e:
             failed += 1
             print(f"    SKIPPED: {e}")
         except (RuntimeError, subprocess.CalledProcessError, urllib.error.URLError, OSError) as e:
             failed += 1
             print(f"    FAILED: {e}  (run the same command again to retry/resume)")
-    print(f"\nFree disk now: {human(config.free_bytes(config.LIBRARY_DIR))}")
+    for p in parts.available_parts():
+        print(f"\nPart {p} ({parts.part_dir(p)}): free disk {human(config.free_bytes(parts.part_dir(p)))}")
     if failed:
         print(f"{failed} source(s) didn't finish; see messages above.")
     return 1 if failed else 0
