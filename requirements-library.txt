@@ -1,0 +1,6 @@
+# Extra packages for the offline security library (python -m library ...).
+# Install after requirements.txt:  pip install -r requirements-library.txt
+pyyaml            # GTFOBins / LOLBAS entries
+markdownify       # HTML -> markdown for Kiwix pages
+beautifulsoup4    # cleans Kiwix HTML before converting
+libzim            # reads and searches Kiwix .zim files (Wikipedia, Stack Exchange, ArchWiki)
