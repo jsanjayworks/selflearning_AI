@@ -247,6 +247,64 @@ Only test systems you own or have written permission to test.
 
 ---
 
+---
+
+## Fine-tuning the brain (optional)
+
+Plain RAG already answers from your library. Fine-tuning adds a small **LoRA
+adapter** on top of qwen so answers come out in one clean shape every time —
+a short explanation, then the exact commands, then the source page — and so the
+model **says when the retrieved pages don't cover a question** instead of making
+commands up. It does **not** cram security facts into the weights; the facts
+still come from RAG. Run order:
+
+```bash
+pip install -r requirements-finetune.txt   # only needed to actually train
+
+python -m finetune build        # library markdown -> training examples (JSONL)
+python -m finetune train-mac    # LoRA on the Mac (MLX) — prints the command
+#   or a free Colab GPU:  see finetune/colab_unsloth.md
+python -m finetune export --gguf <merged.gguf>   # -> an Ollama model + Modelfile
+python -m finetune eval         # before-vs-after on held-out questions
+```
+
+**Switch base ⇄ fine-tuned** — nothing is duplicated, the notes and the library
+index are shared:
+
+```bash
+python brain.py --library "abuse SUID on find"        # base model, plain RAG
+python -m finetune.ask_ft "abuse SUID on find"        # fine-tuned model
+```
+
+### How the training data is made
+`finetune build` reads the converted library markdown and makes examples of the
+form *(question + retrieved pages → a grounded answer)*. The answers are built
+**from the very pages shown** — the explanation from the page's prose, the
+commands from the code blocks already on it, the `Source:` line from its header
+— so every training answer is provably contained in its context and can't teach
+the model to invent. It mixes in **negative** examples (pages that *don't*
+answer the question) so the model learns to decline. Each example keeps its
+source and licence (`finetune_data/LICENSES.txt`). Pass `--teacher ollama` to
+have a local qwen reword the prose; off by default so a build is free and
+offline.
+
+### Which model size
+Fine-tune the **7B**, not the 14B. On a 16 GB Apple-Silicon Mac a 4-bit 7B plus
+a LoRA run fits in ~10–12 GB; the 14B plus training state overflows 16 GB and
+starts swapping. The adapter only teaches format and grounding, which a 7B
+learns fine — keep the 14B as the plain-RAG answerer if you like.
+
+### Time, disk, limits (honest)
+- **Build:** seconds to a minute; the dataset is ~20 MB for ~6k examples.
+- **Train:** a couple of hours on the Mac (800 steps), faster on a free Colab T4.
+- **Disk:** base 7B ~4–5 GB, adapter a few MB, a merged GGUF ~4.5 GB. All of it
+  is git-ignored (`finetune_data/`, `finetune_out/`, `*.gguf`, `*.safetensors`).
+- **Limits:** the adapter improves *shape and honesty*, not knowledge. Wrong or
+  outdated commands in a source page stay wrong — still check against the cited
+  page. A 7B is a small model; keep RAG doing the heavy lifting.
+
+Only test systems you own or have written permission to test.
+
 ## Running it on your friend's Mac (remote)
 
 1. **Tailscale** on both machines (free) → gives the Mac an address you can reach.

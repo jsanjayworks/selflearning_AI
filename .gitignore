@@ -14,3 +14,9 @@ partial/
 *.zim.part
 *.part
 chroma*/
+
+# Fine-tuning: training data, adapters, merged weights — all too big for git
+finetune_data/
+finetune_out/
+*.gguf
+*.safetensors

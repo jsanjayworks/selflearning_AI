@@ -1,0 +1,10 @@
+# Extra packages for fine-tuning (python -m finetune ...).
+# The BUILD and EVAL steps need nothing beyond the standard library + the
+# library package you already have. These are only for actually training:
+#
+#   Mac (Apple Silicon):   pip install mlx-lm
+#   Free Colab GPU:        see finetune/colab_unsloth.md (installs Unsloth there)
+#
+# Export to Ollama needs the `ollama` CLI and, for the Mac route, llama.cpp's
+# convert_hf_to_gguf.py (git clone https://github.com/ggerganov/llama.cpp).
+mlx-lm ; platform_system == "Darwin"
